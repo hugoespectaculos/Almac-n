@@ -159,6 +159,7 @@ td.r,th.r{text-align:right}
 #toast.show{opacity:1}
 #toast.bad{background:#c92a2a}
 @media (max-width:700px){.tiles{grid-template-columns:1fr}.tile.wide{grid-column:auto}.row3{grid-template-columns:1fr}}
+@media (max-width:600px){.hero{padding:52px 12px 70px;padding-top:52px!important}.hero img{width:78px;height:78px;flex:0 0 78px;margin-right:12px}.hero>div{min-width:0}.hero .brand{font-size:10px;letter-spacing:2px}.hero h1{font-size:28px;letter-spacing:2px;white-space:nowrap}.hero .sub{font-size:13px}.hero .sync{top:16px;right:10px}.stats{grid-template-columns:repeat(2,1fr)}.wrap{padding:12px}.grid{grid-template-columns:1fr}.top h1{font-size:18px}}
 </style>
 </head>
 <body>
@@ -169,7 +170,7 @@ td.r,th.r{text-align:right}
 (function(){
 'use strict';
 var LS='stockNave_v1', LSU='stockNave_ui', OB='stockNave_outbox';
-var APPV=15,APPN='1.15',APPD='03/12/2026';
+var APPV=16,APPN='1.16',APPD='03/12/2026';
 function checkUpd(){if(!window.fetch||!/^https?:/.test(location.protocol)||/claude/.test(location.hostname))return;fetch(location.pathname+'?x='+Date.now(),{cache:'no-store'}).then(function(r){return r.text()}).then(function(t){var m=t.match(/var APPV=(\d+)/);if(m&&+m[1]>APPV){var k='upd'+m[1];try{if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,'1')}catch(e){}location.replace(location.pathname+'?v='+m[1])}}).catch(function(){})}
 var MODES={
   carga:{t:'Sale bebida',c:'#e8590c',ic:'🚚',sign:-1,ref:'Cliente / evento',refPh:'Ej: Fiestas de Morla',ok:'CONFIRMAR Y EMPEZAR A CARGAR'},
@@ -234,10 +235,12 @@ function loadPlant(i){var pl=plantList()[i];UI.pi=i;UI.mat=pl?pl.items.map(funct
 function saveLocal(){lsSet(LS,{prods:S.prods,ops:S.ops.slice(0,800),cfg:S.cfg})}
 var flushing=false, retryT=null;
 function push(k,path,data){
+  if(mode==='hoja'&&path.indexOf('copias/')===0)return;
   for(var i=outbox.length-1;i>=(flushing?1:0);i--){if(outbox[i].p===path)outbox.splice(i,1)}
-  outbox.push({k:k,p:path,d:data});lsSet(OB,outbox);flush();
+  outbox.push({k:k,p:path,d:data,cid:uid()});lsSet(OB,outbox);flush();
 }
 function flush(){
+  if(mode==='hoja'){setSync();programar(800);return}
   if(mode!=='db'||flushing||!outbox.length){setSync();return}
   flushing=true;setSync();
   var w=outbox[0],pr;
@@ -317,12 +320,14 @@ function edSave(){
 }
 
 /* ---------- arranque ---------- */
-function goLocal(){mode='local';var u=lsGet(LSU)||{};if(!prodList().length&&!S.ops.length&&!u.seeded){u.seeded=1;lsSet(LSU,u);seed()}u=lsGet(LSU)||{};if(!u.sv26&&prodList().length){u.sv26=1;lsSet(LSU,u);aplicarSuelo(false)}importar1();migrarCajas();migrarCajas2();migrarCajas3();migrarCajas4();migrarCajas5();migrarCajas6();migrarCajas7();migrarCajas8();migrarPrecios1();migrarPrecios2();migrarPrecios3();migrarPrecios4();migrarPrecios5();render()}
+function migraciones(){importar1();migrarCajas();migrarCajas2();migrarCajas3();migrarCajas4();migrarCajas5();migrarCajas6();migrarCajas7();migrarCajas8();migrarPrecios1();migrarPrecios2();migrarPrecios3();migrarPrecios4();migrarPrecios5()}
+function goLocal(){mode='local';var u=lsGet(LSU)||{};if(!prodList().length&&!S.ops.length&&!u.seeded){u.seeded=1;lsSet(LSU,u);seed()}u=lsGet(LSU)||{};if(!u.sv26&&prodList().length){u.sv26=1;lsSet(LSU,u);aplicarSuelo(false)}migraciones();render()}
 function init(){
   var c=lsGet(LS);if(c){S.prods=c.prods||{};S.ops=c.ops||[];if(c.cfg)S.cfg=Object.assign(S.cfg,c.cfg)}
   overlay();
   var u=lsGet(LSU);if(u&&u.who)UI.who=u.who;
   render();checkUpd();document.addEventListener('visibilitychange',function(){if(!document.hidden)checkUpd()});
+  if(SY&&SY.key&&syUrl()){mode='hoja';render();syncNow();return}
   var done=false,t=setTimeout(function(){if(!done)goLocal()},10000);
   if(!window.claude||typeof window.claude.use!=='function'){clearTimeout(t);goLocal();return}
   window.claude.use('downloads').then(function(d){dl=d},function(){});
@@ -339,12 +344,109 @@ function subscribe(){
 }
 function syncHtml(){var col,txt;
   if(mode==='cargando'){col='#adb5bd';txt='Conectando…'}
-  else if(mode==='local'){col='#fab005';txt='Guardado en este iPad'}
+  else if(mode==='local'){col='#fab005';txt='Solo en este dispositivo'}
+  else if(mode==='hoja'){var np=outbox.length+((SY&&SY.inflight)||[]).length;if(stale){col='#fab005';txt='Sin conexión'+(np?' · '+np+' pend.':'')}else if(np){col='#fab005';txt='Guardando…'}else{col='#51cf66';txt='Sincronizado'}}
   else if(outbox.length){col='#fab005';txt=(stale?'Sin conexión · ':'Guardando… ')+outbox.length+' pend.'}
   else if(stale){col='#fab005';txt='Sin conexión'}
   else{col='#51cf66';txt='Sincronizado'}
   return '<span class="dot" style="background:'+col+'"></span>'+txt}
 function setSync(){var e=document.getElementById('sync');if(e)e.innerHTML=syncHtml()}
+
+/* ---------- sincronización con la hoja de Google ---------- */
+var SYNC_URL='https://script.google.com/macros/s/AKfycbzgLYyKg2XB092R1HVb4SxNgZzFzUPJ2EQftz-JZlhGOKJlU5-qinTROFA28_-kQPn6vw/exec';
+var LSY='stockNave_sync';
+var SY=lsGet(LSY), sincronizando=false, otraVez=false, syT=null, migrado=false;
+function syUrl(){return lsGet('stockNave_api')||SYNC_URL}
+function sySave(){if(SY)lsSet(LSY,SY);else try{localStorage.removeItem(LSY)}catch(e){}}
+function sinFirma(d){var c=plain(d);if(c&&c.entrega&&c.entrega.firma)c.entrega.firma='';return c}
+function llamar(body){
+  var lim=new Promise(function(ok,no){setTimeout(function(){no({code:'red'})},45000)});
+  var req=fetch(syUrl(),{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)}).then(function(r){return r.json()}).then(function(j){if(!j||!j.ok)throw {code:(j&&j.error)||'servidor'};return j});
+  return Promise.race([req,lim]);
+}
+function programar(ms){clearTimeout(syT);syT=setTimeout(syncNow,ms)}
+function cfgBase(d){return Object.assign({trab:[],pin:'1234',cats:DEF_CATS.slice(),plant:null},plain(d))}
+function aplicarRemoto(x){
+  var s=x.p.split('/'),col=s[0],id=s[1],antes,despues=x.del?null:JSON.stringify(x.d);
+  if(col==='productos'){antes=S.prods[id]?JSON.stringify(S.prods[id]):null;if(antes===despues)return false;if(x.del)delete S.prods[id];else S.prods[id]=plain(x.d)}
+  else if(col==='ops'){var o=getOp(id);antes=o?JSON.stringify(o):null;if(antes===despues)return false;S.ops=S.ops.filter(function(q){return q.id!==id});if(!x.del)S.ops.push(plain(x.d))}
+  else if(col==='config'&&!x.del){if(JSON.stringify(S.cfg)===despues)return false;S.cfg=cfgBase(x.d)}
+  else return false;
+  return true;
+}
+function syncNow(){
+  if(mode!=='hoja'||!SY)return;
+  if(sincronizando){otraVez=true;return}
+  sincronizando=true;otraVez=false;
+  if(!SY.inflight&&outbox.length){
+    SY.inflight=outbox.map(function(w){return {cid:w.cid||uid(),k:w.k,p:w.p,d:w.d,base:SY.shadow[w.p]}});
+    sySave();outbox=[];lsSet(OB,outbox);
+  }
+  setSync();
+  var enviados=SY.inflight||[];
+  llamar({key:SY.key,action:'sync',since:SY.rev,cambios:enviados}).then(function(j){
+    sincronizando=false;stale=false;if(!SY||mode!=='hoja')return;
+    var pend={},cambio=false;outbox.forEach(function(w){pend[w.p]=1});
+    /* si el dato ha vuelto a cambiar aquí mientras se enviaba, la base es lo que se envió */
+    enviados.forEach(function(c){if(pend[c.p]){if(c.k==='delete')delete SY.shadow[c.p];else SY.shadow[c.p]=sinFirma(c.d)}});
+    j.docs.forEach(function(x){if(pend[x.p])return;if(x.del)delete SY.shadow[x.p];else SY.shadow[x.p]=sinFirma(x.d);if(aplicarRemoto(x))cambio=true});
+    SY.inflight=null;SY.rev=j.rev;SY.last=Date.now();sySave();
+    if(cambio){S.ops.sort(function(a,b){return b.ts-a.ts});SUK=null;saveLocal();render()}
+    if(!migrado){migrado=true;migraciones()}
+    setSync();if(outbox.length||otraVez)programar(400);
+  }).catch(function(e){
+    sincronizando=false;stale=true;setSync();
+    if(e&&e.code==='clave')toast('La clave de sincronización no es correcta',true);
+  });
+}
+setInterval(function(){if(!document.hidden)syncNow()},12000);
+window.addEventListener('online',syncNow);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)syncNow()});
+
+function resumenDe(prods,ops,cfg){
+  var P=S.prods,O=S.ops,C=S.cfg,r;S.prods=prods;S.ops=ops;S.cfg=cfg;SUK=null;
+  var ps=prodList();r=ps.length+' productos · <b>'+ps.filter(function(p){return estado(p)==='ok'}).length+' en 🟢 Tengo</b> · '+ps.filter(function(p){return stk(p,'N')>0}).length+' con stock en la nave · '+ops.length+' movimientos';
+  S.prods=P;S.ops=O;S.cfg=C;SUK=null;return r;
+}
+function deDocs(docs){
+  var r={prods:{},ops:[],cfg:cfgBase({})};
+  docs.forEach(function(x){if(x.del)return;var s=x.p.split('/');if(s[0]==='productos')r.prods[s[1]]=x.d;else if(s[0]==='ops')r.ops.push(x.d);else if(s[0]==='config')r.cfg=cfgBase(x.d)});
+  r.ops.sort(function(a,b){return b.ts-a.ts});return r;
+}
+function copiaAntes(){var loc=lsGet(LSB)||[];loc=loc.filter(function(b){return b.day!=='antes-sync'});var c={day:'antes-sync',s:snapshot(S.ops)};loc.unshift(c);while(loc.length>8)loc.pop();lsSet(LSB,loc);lsSet('stockNave_antesSync',c)}
+function activar(key,j){
+  SY={key:key,rev:j.rev,shadow:{},inflight:null,last:Date.now()};
+  j.docs.forEach(function(x){if(!x.del)SY.shadow[x.p]=sinFirma(x.d)});
+  outbox=[];lsSet(OB,outbox);sySave();
+  var u=lsGet(LSU)||{};u.seeded=1;u.imp1=1;u.sv26=1;lsSet(LSU,u);
+  mode='hoja';stale=false;migrado=false;SUK=null;
+}
+function conectar(key){
+  toast('Conectando…');
+  llamar({key:key,action:'sync',since:0,cambios:[]}).then(function(j){
+    var mio=resumenDe(S.prods,S.ops,S.cfg);
+    if(!j.docs.length){
+      ask('La nube está vacía. Se subirán los datos de <b>ESTE</b> dispositivo y serán los buenos para todos:<br><br>'+mio+'<br><br>Hazlo solo en el que tiene los datos correctos.','Subir estos datos',function(){
+        copiaAntes();
+        var docs=Object.keys(S.prods).map(function(k){return {p:'productos/'+k,d:plain(S.prods[k])}}).concat(S.ops.map(function(o){return {p:'ops/'+o.id,d:plain(o)}}),[{p:'config/general',d:plain(S.cfg)}]);
+        toast('Subiendo…');
+        llamar({key:key,action:'iniciar',since:0,cambios:docs.map(function(x){return {cid:uid(),k:'set',p:x.p,d:x.d}})}).then(function(r){activar(key,r);closeModal();render();toast('✔ Datos subidos y sincronizando');syncNow()},errorConectar);
+      },true);
+    }else{
+      var n=deDocs(j.docs);
+      ask('<b>En la nube hay:</b><br>'+resumenDe(n.prods,n.ops,n.cfg)+'<br><br><b>En este dispositivo hay:</b><br>'+mio+'<br><br>Este dispositivo se pondrá <b>igual que la nube</b>. Antes se guarda una copia de lo que tiene.','Poner igual que la nube',function(){
+        copiaAntes();S.prods=n.prods;S.ops=n.ops;S.cfg=n.cfg;activar(key,j);saveLocal();closeModal();render();toast('✔ Conectado');syncNow();
+      },true);
+    }
+  },errorConectar);
+}
+function errorConectar(e){var c=e&&e.code;toast(c==='clave'?'Clave incorrecta':c==='novacio'?'La nube ya tiene datos: pulsa Conectar otra vez':'No se ha podido conectar. Revisa internet',true)}
+function syncPanel(){
+  if(!syUrl())return '';
+  var h='<div class="panel" style="border:2px solid #f500a5"><h3>☁️ Sincronización</h3>';
+  if(mode==='hoja'&&SY)return h+'<p class="meta">Conectado: lo que apuntes aquí se ve en los demás dispositivos.'+(SY.last?' Última vez: '+fdate(SY.last)+'.':'')+'</p><div class="row3" style="margin-top:0"><button class="btn2" data-a="synow">🔄 Sincronizar ahora</button><button class="btn2" data-a="syoff">Desconectar este dispositivo</button></div></div>';
+  return h+'<p class="meta">Para ver lo mismo en el móvil, el iPad y el ordenador. <b>Conecta primero el dispositivo que tiene los datos buenos.</b></p><input id="sykey" class="in" placeholder="Clave de sincronización" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false"><button class="big full" data-a="syon">☁️ Conectar</button></div>';
+}
 
 /* ---------- render ---------- */
 function render(){
@@ -692,7 +794,7 @@ function vHist(){
 
 /* ---------- ajustes ---------- */
 function vAjustes(){
-  var ps=prodList(),h=top('⚙️ Ajustes',true)+'<div class="wrap">';
+  var ps=prodList(),h=top('⚙️ Ajustes',true)+'<div class="wrap">'+syncPanel();
   h+='<div class="panel"><div class="hr" style="align-items:center"><h3 style="flex:1;margin:0">Productos ('+ps.length+')</h3><button class="big" data-a="pedit">＋ Nuevo</button></div>';
   if(!ps.length)h+='<p>No hay productos. Carga la lista y el stock de tu Excel (STOCK NAVE).</p><button class="btn2 full" data-a="seed">Cargar mis productos y stock del Excel</button>';
   else h+='<div class="row3" style="margin:0 0 10px"><button class="btn2" data-a="precios">💶 Precios de venta</button><button class="btn2" data-a="xls">📥 Poner el stock de mi Excel</button><button class="btn2" data-a="sv26">📊 Poner «suelo llevar» del gasto 2026</button></div>';
@@ -712,7 +814,7 @@ function vAjustes(){
   h+='<div class="row3"><button class="btn2" data-a="bklist">🕘 Ver copias automáticas</button><button class="btn2" data-a="bknow">💾 Hacer copia ahora</button><button class="btn2" data-a="bk">⬇️ Descargar copia (archivo)</button></div>';
   h+='<div class="row3"><button class="btn2" data-a="rest">♻️ Restaurar desde archivo</button><button class="btn2" data-a="csv">📊 Descargar stock para Excel</button></div></div>';
   h+='<div class="panel"><h3>Datos</h3><div class="row3" style="margin-top:0"><button class="btn2" data-a="pin">🔒 Cambiar PIN</button><button class="btn2" data-a="purge">🧹 Borrar historial de +1 año</button></div>';
-  h+='<p class="meta" style="margin-top:14px">Estado: '+(mode==='db'?'los datos se guardan en tu cuenta y se sincronizan. Si se va la conexión, se guardan en el iPad y se suben solos al volver.':'los datos se guardan solo en este iPad. Haz copias de seguridad de vez en cuando.')+'</p></div>';
+  h+='<p class="meta" style="margin-top:14px">Estado: '+(mode==='hoja'?'los datos se sincronizan entre tus dispositivos. Sin conexión se guardan aquí y se suben solos al volver.':mode==='db'?'los datos se guardan en tu cuenta y se sincronizan. Si se va la conexión, se guardan en el iPad y se suben solos al volver.':'los datos se guardan solo en este iPad. Haz copias de seguridad de vez en cuando.')+'</p></div>';
   return h+'</div>';
 }
 function prodEditor(pid){
@@ -917,6 +1019,9 @@ function reviewKeep(){if($('#matbox')){var s=$('.sheet').scrollTop;review();$('.
 
 /* ---------- acciones ---------- */
 var A={
+  syon:function(){var k=($('#sykey').value||'').toUpperCase().replace(/[^A-Z0-9]/g,'');if(!k){toast('Escribe la clave',true);return}$('#sykey').blur();withPin('PIN para conectar',function(){closeModal();conectar(k)})},
+  synow:function(){stale=false;syncNow();toast('Sincronizando…')},
+  syoff:function(){withPin('PIN para desconectar',function(){ask('Este dispositivo dejará de sincronizar. Conserva sus datos.','Desconectar',function(){SY=null;sySave();outbox=[];lsSet(OB,outbox);mode='local';stale=false;closeModal();render()},true)})},
   noop:function(){},
   close:function(){closeModal()},
   go:function(t,d){UI.view=d.v;if(d.f){UI.sc=d.f;UI.sq=''}render()},
