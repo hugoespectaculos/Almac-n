@@ -170,7 +170,7 @@ td.r,th.r{text-align:right}
 (function(){
 'use strict';
 var LS='stockNave_v1', LSU='stockNave_ui', OB='stockNave_outbox';
-var APPV=18,APPN='1.18',APPD='09/12/2026';
+var APPV=19,APPN='1.19',APPD='09/12/2026';
 function checkUpd(){if(!window.fetch||!/^https?:/.test(location.protocol)||/claude/.test(location.hostname))return;fetch(location.pathname+'?x='+Date.now(),{cache:'no-store'}).then(function(r){return r.text()}).then(function(t){var m=t.match(/var APPV=(\d+)/);if(m&&+m[1]>APPV){var k='upd'+m[1];try{if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,'1')}catch(e){}location.replace(location.pathname+'?v='+m[1])}}).catch(function(){})}
 var MODES={
   carga:{t:'Sale bebida',c:'#e8590c',ic:'🚚',sign:-1,ref:'Cliente / evento',refPh:'Ej: Fiestas de Morla',ok:'CONFIRMAR Y EMPEZAR A CARGAR'},
@@ -684,13 +684,24 @@ function valTotal(o){var t=0;o.lineas.forEach(function(l){t+=l.cant*lpr(l)});mat
 function aCobrar(o){return backOf(o)?liqTotal(o):valTotal(o)}
 function cobroHtml(o){
   var c=o.cobro;
-  if(c)return '<div class="panel" style="margin-top:10px;border:2px solid #2b8a3e"><b style="color:#2b8a3e">✅ Cobrado '+eur(c.importe)+'</b><div class="meta">'+esc(c.forma||'')+' · '+fdate(c.ts)+(c.por?' · '+esc(c.por):'')+'</div><div class="hr" style="margin-top:8px"><button class="ghost" data-a="cundo" data-id="'+o.id+'">Deshacer el cobro</button></div></div>';
+  if(c)return '<div class="panel" style="margin-top:10px;border:2px solid #2b8a3e"><b style="color:#2b8a3e">✅ Cobrado '+eur(c.importe)+'</b><div class="meta">'+(c.descuento>0?'Descuento '+eur(c.descuento)+' sobre '+eur(c.calculado)+' · ':'')+esc(c.forma||'')+' · '+fdate(c.ts)+(c.por?' · '+esc(c.por):'')+'</div><div class="hr" style="margin-top:8px"><button class="ghost" data-a="cundo" data-id="'+o.id+'">Deshacer el cobro</button></div></div>';
   var t=aCobrar(o);
   return '<button class="big full" style="--c:#2b8a3e;margin-top:10px;width:100%" data-a="cobrar" data-id="'+o.id+'">💶 Cobrar'+(t>0?' · '+eur(t):'')+'</button>';
 }
-function cobrarModal(o){
-  var t=aCobrar(o);
-  openModal('<div class="ov" data-a="close"><div class="sheet small" data-a="noop"><h2>💶 Cobrar</h2><p class="meta">'+esc(o.ref||'')+' · '+(backOf(o)?'lo consumido':'lo que sale (aún sin vuelta)')+'</p><label class="lb">Importe cobrado (€)</label><input id="cimp" class="in" inputmode="decimal" value="'+(t>0?nf(t):'')+'" placeholder="0,00"><label class="lb">Forma de cobro</label><div id="cfbox">'+cfHtml()+'</div><div class="pbtn"><button class="ghost lg" data-a="close">Cancelar</button><button class="big" style="--c:#2b8a3e" data-a="csave" data-id="'+o.id+'">Registrar cobro</button></div></div></div>');
+var CB=null;
+function cobBase(o,ret){var t=0;o.lineas.forEach(function(l){t+=Math.max(0,r2(l.cant-(ret[l.pid]||0)))*lpr(l)});matRows(o).forEach(function(x){t+=x.im});return r2(t)}
+function cobrarModal(o,keep){
+  var hb=backOf(o);
+  if(!keep||!CB||CB.id!==o.id)CB={id:o.id,ret:{},imp:null};
+  var ret=hb||CB.ret,base=cobBase(o,ret),h='<div class="ov" data-a="close"><div class="sheet" data-a="noop"><h2>💶 Cobrar</h2><p class="meta">'+esc(o.ref||'')+'</p>';
+  h+='<label class="lb">'+(hb?'Consumo del evento':'Lo que salió · pon lo que NO gastaron')+'</label><table><tr><th>Producto</th><th class="r">Salió</th><th class="r">'+(hb?'Volvió':'No gastaron')+'</th><th class="r">A cobrar</th></tr>';
+  o.lineas.forEach(function(l,i){if(!(l.cant>0))return;var b=ret[l.pid]||0,c=Math.max(0,r2(l.cant-b)),pr=lpr(l);
+    h+='<tr><td>'+esc(l.nombre)+(pr?'<div class="meta">'+eur(pr)+'/'+esc(l.ud||'ud')+'</div>':'')+'</td><td class="r">'+fmtL(l.cant,l)+'</td><td class="r">'+(hb?(b?fmtL(b,l):'—'):'<button class="mini" data-a="cret" data-i="'+i+'">'+(b?fmtL(b,l):'0')+' ✎</button>')+'</td><td class="r"><b>'+(pr?(c?eur(r2(c*pr)):'—'):'')+'</b></td></tr>'});
+  matRows(o).forEach(function(x){h+='<tr><td>'+esc(x.m.nombre)+' <span class="meta">material</span></td><td class="r">x '+nf(x.m.cant)+'</td><td class="r">—</td><td class="r"><b>'+eur(x.im)+'</b></td></tr>'});
+  h+='<tr><td colspan="3"><b>Total calculado</b></td><td class="r"><b>'+eur(base)+'</b></td></tr></table>';
+  if(!hb)h+='<p class="meta">Lo que pongas como «no gastaron» vuelve al stock y se apunta como vuelta de este pedido.</p>';
+  h+='<label class="lb">Importe a cobrar (€) · puedes bajarlo si quieres descontar algo más</label><input id="cimp" class="in" inputmode="decimal" value="'+(CB.imp!=null?CB.imp:(base>0?nf(base):''))+'" placeholder="0,00"><label class="lb">Forma de cobro</label><div id="cfbox">'+cfHtml()+'</div><div class="pbtn"><button class="ghost lg" data-a="close">Cancelar</button><button class="big" style="--c:#2b8a3e" data-a="csave" data-id="'+o.id+'">Registrar cobro</button></div></div></div>';
+  openModal(h);
 }
 function cfHtml(){return ['Efectivo','Bizum','Transferencia'].map(function(f){return '<button class="chip'+(CFORMA===f?' on':'')+'" data-a="cforma" data-v="'+f+'">'+f+'</button>'}).join('')}
 function liqTotal(o){var back=backOf(o)||{},t=0;o.lineas.forEach(function(l){var c=Math.max(0,r2(l.cant-(back[l.pid]||0)));t+=c*lpr(l)});matRows(o).forEach(function(x){t+=x.im});return r2(t)}
@@ -1153,10 +1164,15 @@ var A={
     matNames().forEach(function(n,i){var v=mpr(n);h+='<div class="mrow"><div class="grow"><b>'+esc(n)+'</b><div class="meta">€ por unidad</div></div><input id="mp_'+i+'" data-n="'+esc(n)+'" class="in mpin" style="width:120px;text-align:right" inputmode="decimal" value="'+(v>0?nf(v):'')+'" placeholder="0,00"></div>'});
     h+='<div class="pbtn"><button class="ghost lg" data-a="close">Cancelar</button><button class="big" data-a="prsave">Guardar precios</button></div></div></div>';openModal(h)},
   prsave:function(){var n=0,mp={};var ins=document.querySelectorAll('.mpin');for(var q=0;q<ins.length;q++){var v=pnum(ins[q].value),nm=ins[q].getAttribute('data-n'),pp=null;prodList().forEach(function(p){if(norm(p.nombre)===norm(nm))pp=p});if(v>0&&!(pp&&+pp.precio===v))mp[norm(nm)]=v;else if(!(v>0)&&pp&&+pp.precio>0)mp[norm(nm)]=0}S.cfg.mpre=mp;putCfg();prodList().forEach(function(p){var i=$('#pr_'+p.id);if(!i)return;var v=pnum(i.value),old=+p.precio>0?+p.precio:0;if(v!==old){if(v>0)p.precio=v;else delete p.precio;putProd(p);n++}});closeModal();render();toast('✔ Precios guardados'+(n?' ('+n+')':''))},
-  cobrar:function(t,d){var o=getOp(d.id);if(o)cobrarModal(o)},
+  cobrar:function(t,d){var o=getOp(d.id);if(o)cobrarModal(o,false)},
   cforma:function(t,d){CFORMA=d.v;var b=$('#cfbox');if(b)b.innerHTML=cfHtml()},
+  cret:function(t,d){var o=getOp(CB&&CB.id);if(!o)return;var l=o.lineas[+d.i];CB.imp=null;
+    openPad({title:'No gastaron · '+l.nombre+' ('+pl(l.ud||'ud',2)+')',init:CB.ret[l.pid]?nf(CB.ret[l.pid]):'',dec:true,color:'#1971c2',cb:function(v){var x=Math.min(pnum(v),l.cant);if(x>0)CB.ret[l.pid]=x;else delete CB.ret[l.pid];setTimeout(function(){cobrarModal(o,true)},0)},back:function(){cobrarModal(o,true)}})},
   csave:function(t,d){var o=getOp(d.id);if(!o)return;var v=pnum($('#cimp').value);if(!(v>0)){toast('Pon el importe cobrado',true);return}
-    o.cobro={importe:r2(v),forma:CFORMA,ts:Date.now(),por:UI.who||''};putOp(o);closeModal();render();toast('✔ Cobrado '+eur(v))},
+    var hb=backOf(o),ret=hb||(CB&&CB.id===o.id?CB.ret:{}),base=cobBase(o,ret),ls=[];
+    if(!hb)o.lineas.forEach(function(l){var b=Math.min(ret[l.pid]||0,l.cant);if(b>0)ls.push({pid:l.pid,nombre:l.nombre,n:l.n||1,ud:l.ud,cant:b})});
+    if(ls.length)applyOp({id:uid(),ts:Date.now(),tipo:'devolucion',ref:o.ref||'',quien:UI.who||'',nota:'Devuelto al cobrar',lineas:ls,de:null,a:opDe(o)||'N',link:o.id});
+    o.cobro={importe:r2(v),forma:CFORMA,ts:Date.now(),por:UI.who||'',calculado:base,descuento:Math.max(0,r2(base-v))};putOp(o);CB=null;closeModal();render();toast('✔ Cobrado '+eur(v)+(ls.length?' · la bebida que no gastaron vuelve al stock':''))},
   cundo:function(t,d){var o=getOp(d.id);if(!o)return;withPin('PIN para deshacer el cobro',function(){delete o.cobro;putOp(o);render();toast('Cobro deshecho')})},
   albvue:function(t,d){var o=getOp(d.id);if(o)shareAlbaran(o,true)},
   liqsh:function(t,d){var o=getOp(d.id);if(!o)return;shareTxt(liqText(o),(backOf(o)?'Liquidación ':'Carga ')+(o.ref||''))},
